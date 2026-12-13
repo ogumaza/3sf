@@ -12,7 +12,7 @@ endif()
 xsflib_add_foobar2000_component(foo_input_3sf
     SDK ${FOOBAR2000_SDK_DIR}
     SOURCES foo_input_3sf.cpp
-    LIBRARIES threesf_core
+    LIBRARIES threesf_player
     VERSION ${threesf_VERSION}
     BUNDLE_ID com.foobar2000.foo-input-3sf
     OPTIONS ${THREESF_WARNINGS})

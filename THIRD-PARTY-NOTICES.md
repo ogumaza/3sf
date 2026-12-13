@@ -23,7 +23,7 @@ No code from the XMPlay plugin SDK goes into the XMPlay plugin.
 
 ## Reference material (no code taken)
 
-- [Azahar](https://github.com/azahar-emu/azahar) (GPL-2.0-or-later) was the reference for how
+- [Azahar](https://github.com/azahar-emu/azahar) (GPL-3.0-or-later) was the reference for how
   the 3DS kernel, its services and the DSP interface behave. An early version used a port of its
   HLE audio mixer and DSP glue. Both have been removed. Two parts of 3SF were later rewritten in
   clean rooms: the DSP glue (now ntdlib's `src/ctr/dsp/teakra_dsp.*`) and the Horizon layer (`src/horizon`: the

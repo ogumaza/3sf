@@ -7,6 +7,6 @@
 xsflib_add_xmplay_plugin(xmp-3sf
     SDK ${XMPLAY_SDK_DIR}
     SOURCES xmp_3sf.cpp
-    LIBRARIES threesf_core
+    LIBRARIES threesf_player
     OPTIONS ${THREESF_WARNINGS})
 xsflib_add_version(xmp-3sf ${THREESF_VERSION_ARGS} DESCRIPTION "3SF plugin for XMPlay")

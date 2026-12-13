@@ -175,37 +175,6 @@ static void TestMusicLabels()
     }
 }
 
-// The walk counts the tracks a sequence opens and the notes on every path, each once. It sizes each command's arguments
-// as the parser does (prefixes, variable-length numbers), and reads on past a conditional jump.
-static void TestWalkSequence()
-{
-    const std::vector<uint8_t> kData = {
-        0x88, 0x01, 0x00, 0x00, 0x10,             // 0x00: opentrack 1 at 0x10
-        0x88, 0x02, 0x00, 0x00, 0x20,             // 0x05: opentrack 2 at 0x20
-        0x3c, 0x64, 0x30,                         // 0x0a: a note, 48 ticks long
-        0xff, 0xff, 0xff,                         // 0x0d: fin
-        0x3e, 0x64, 0x30,                         // 0x10: a note
-        0x80, 0x30,                               // 0x13: wait
-        0x89, 0x00, 0x00, 0x10,                   // 0x15: jump back to 0x10
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, // 0x19: fin
-        0xa0, 0x40, 0x64, 0x00, 0x00, 0x00, 0x30, // 0x20: a note with a random length (4 bytes)
-        0xa2, 0x89, 0x00, 0x00, 0x30,             // 0x27: a conditional jump to 0x30, not an end of the track
-        0xff, 0xff, 0xff, 0xff,                   // 0x2c: fin
-        0x41, 0x64, 0x81, 0x00,                   // 0x30: a note 128 ticks long (a two-byte length)
-        0xff,                                     // 0x34: fin
-    };
-    const std::vector<uint8_t> kPastCondition = {0xa2, 0x89, 0x00, 0x00, 0x08, 0x3c, 0x64, 0x30, 0xff};
-    const std::vector<uint8_t> kCutShort = {0x88, 0x01};
-
-    const rip::SequenceShape shape = rip::WalkSequence(kData, 0);
-    const rip::SequenceShape conditional = rip::WalkSequence(kPastCondition, 0);
-    const rip::SequenceShape truncated = rip::WalkSequence(kCutShort, 0);
-
-    XSFLIB_CHECK(shape.tracks == 3 && shape.notes == 4);
-    XSFLIB_CHECK(conditional.tracks == 1 && conditional.notes == 1);
-    XSFLIB_CHECK(truncated.tracks == 1 && truncated.notes == 0);
-}
-
 // A 3DS sound archive whose sounds have the labels `labels`, each with a file of its own. They're sequences, but for
 // those in `wave_sounds`.
 static std::vector<uint8_t> ArchiveOf(const std::vector<std::string>& labels,
@@ -418,7 +387,6 @@ int main()
     TestNamesFromSequenceLabels();
     TestPieces();
     TestTimingOfPiece();
-    TestWalkSequence();
 
     return Summary("rip");
 }

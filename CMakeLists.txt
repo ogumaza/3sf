@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
+include(externals/xsflib/cmake/XsflibDeploymentTarget.cmake OPTIONAL)
 # Shared version for 3sfrip, 3sfplay, the foobar2000 component, the XMPlay plugin, Windows file properties and macOS
 # bundles (THREESF_VERSION_ARGS below). For a release, update it here and add notes in docs/release-notes/.
-project(threesf VERSION 1.6.0 LANGUAGES CXX)
+project(threesf VERSION 1.7.0 LANGUAGES CXX)
 
 # xsflib is a library for players and rippers of the PSF family. It's a submodule. Its XsflibProject.cmake sets what a
 # project built on it starts with: C++20, a release build by default, the static C runtime, the options that keep the
@@ -80,20 +81,26 @@ add_library(threesf_horizon STATIC
 target_link_libraries(threesf_horizon PUBLIC threesf_arm ntdlib::ctr)
 target_compile_options(threesf_horizon PRIVATE ${THREESF_WARNINGS})
 
-# 3SF core: the file format and the player (the emulated process). It's portable, with no platform audio or UI. The CLI
-# tools, the foobar2000 component and the XMPlay plugin use it.
-add_library(threesf_core STATIC
-    src/threesf/archive_player.cpp
-    src/threesf/archive_player.h
+# The 3SF file format: the PSF container, chunks, descriptors and tags.
+add_library(threesf_format STATIC
     src/threesf/format.cpp
     src/threesf/format.h
+)
+target_link_libraries(threesf_format PUBLIC threesf_nnsnd xsflib::psf)
+target_compile_options(threesf_format PRIVATE ${THREESF_WARNINGS})
+
+# The player: a set's audio, in game mode on the emulated process or in archive mode on the model. It's portable, with
+# no platform audio or UI. The CLI tools, the foobar2000 component and the XMPlay plugin use it.
+add_library(threesf_player STATIC
+    src/threesf/archive_player.cpp
+    src/threesf/archive_player.h
     src/threesf/game_mode.cpp
     src/threesf/game_mode.h
     src/threesf/player.cpp
     src/threesf/player.h
 )
-target_link_libraries(threesf_core PUBLIC threesf_horizon threesf_nnsnd xsflib::player)
-target_compile_options(threesf_core PRIVATE ${THREESF_WARNINGS})
+target_link_libraries(threesf_player PUBLIC threesf_format threesf_horizon xsflib::player)
+target_compile_options(threesf_player PRIVATE ${THREESF_WARNINGS})
 
 # Ripper: game profiles, the guest driver (driver/driver.c, prebuilt), the games' effects on the aux buses and length
 # analysis.
@@ -112,7 +119,7 @@ add_library(threesf_rip STATIC
     src/rip/archive_mode.cpp
     src/rip/rip.h
 )
-target_link_libraries(threesf_rip PUBLIC threesf_core ntdlib::rip_archive xsflib::rip
+target_link_libraries(threesf_rip PUBLIC threesf_player ntdlib::rip_archive xsflib::rip
                       PRIVATE ntdlib::ntr ntdlib::nwsnd_commands xsflib::zlib)
 target_compile_options(threesf_rip PRIVATE ${THREESF_WARNINGS})
 
@@ -129,7 +136,7 @@ xsflib_add_version(3sfrip ${THREESF_VERSION_ARGS} DESCRIPTION "3SF ripper")
 xsflib_large_address_aware(3sfrip)
 
 add_executable(3sfplay src/cli/3sfplay.cpp)
-target_link_libraries(3sfplay PRIVATE threesf_core xsflib::cli)
+target_link_libraries(3sfplay PRIVATE threesf_player xsflib::cli)
 target_compile_options(3sfplay PRIVATE ${THREESF_WARNINGS})
 xsflib_add_version(3sfplay ${THREESF_VERSION_ARGS} DESCRIPTION "3SF renderer")
 
@@ -160,19 +167,18 @@ if (THREESF_TESTS)
     enable_testing()
 
     # The unit tests: threesf_<name>_test from tests/<name>_test.cpp, registered as threesf_<name>.
-    xsflib_add_project_test(threesf format threesf_core)
-    xsflib_add_project_test(threesf aux_effects threesf_core)
+    xsflib_add_project_test(threesf format threesf_format)
+    xsflib_add_project_test(threesf aux_effects threesf_format)
     xsflib_add_project_test(threesf kernel threesf_horizon)
     xsflib_add_project_test(threesf rip threesf_rip ntdlib::testing)
 
-    # The tools report the version they were built as.
+    # The tools report the version they were built as (<tool>_version).
     foreach (tool 3sfrip 3sfplay)
-        xsflib_add_version_test(${tool} VERSION ${threesf_VERSION} NAME version_${tool})
+        xsflib_add_version_test(${tool} VERSION ${threesf_VERSION})
     endforeach()
 
     # --var takes N=V with N from 0 to 31, and anything else is an error before an input is read.
-    add_test(NAME var_out_of_range COMMAND 3sfrip --var 32=1 no-such-archive.bcsar)
-    set_tests_properties(var_out_of_range PROPERTIES PASS_REGULAR_EXPRESSION "error: --var takes N=V")
+    xsflib_add_var_range_test(3sfrip EXTENSION .bcsar)
 
     # Load local_tests.cmake from each immediate subdirectory to register tests that use locally supplied files.
     xsflib_include_local_tests()

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 // The effects on nn::snd's two aux buses: the reverbs and delays of nw::snd and nn::snd that a game puts there, on
-// ntdlib's models of them (ntdlib::ctr_fx). The games set their effects up at run time. In archive mode, the set's
-// archive descriptor gives them (docs/3sf.md, "Effects on the aux buses").
+// ntdlib's models of them (ntdlib::ctr::snd::ArmEffects). The games set their effects up at run time. In archive mode,
+// the set's archive descriptor gives them (docs/3sf.md, "Effects on the aux buses").
 //
 // The DSP mixes each bus into the intermediate mix (the firmware's structure 7) of the region that it writes. nn::snd's
 // send step (code.bin 0x18b2d4) processes each bus there in place: first its aux callback, then the effect in its slot
@@ -15,11 +15,10 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <variant>
-#include <vector>
 
 #include "ntdlib/ctr/dsp/dsp.h"
 #include "ntdlib/ctr/nnsnd/dsp_abi.h"
+#include "ntdlib/ctr/snd/arm_effects.h"
 #include "ntdlib/ctr/snd/game_effects.h"
 #include "ntdlib/ctr_fx/effects.h"
 
@@ -122,9 +121,7 @@ public:
     void Process(const ntdlib::ctr_fx::Channels& channels, std::size_t samples);
 
 private:
-    using Model = std::variant<ntdlib::ctr_fx::Reverb, ntdlib::ctr_fx::Delay>;
-
-    std::vector<Model> models_;
+    ntdlib::ctr::snd::ArmEffects models_;
     std::optional<FirmwareDelay> firmware_delay_;
     std::optional<FirmwareReverb> firmware_reverb_;
 };

@@ -14,13 +14,16 @@ the mixing, filtering and limiting, as on the console. The rip's mode determines
   of the SDK sound player (`nw::snd`/`nn::snd`, reverse engineered from Pokemon X) plays the archive. It
   accepts sound archives from any game.
 
+## Supported games
+
 The format is described in [`docs/3sf.md`](docs/3sf.md). Game mode requires a small driver profile
 per game (`src/rip/rip.cpp`), and so far only Pokemon X (Japan) has one. Archive mode takes any
 sound archive, with a DSP firmware file.
 
 Some games keep groups of their sound data outside the sound archive, in group files (`.bcgrp`).
 `3sfrip` finds each one by its group's name, in the game's RomFS or in the folder of a loose
-`.bcsar` and the folders below it. The `.3sflib` contains the parts of the group files that the rips
+`.bcsar` and the folders below it. It also looks in the SARC archives (`.sarc`) in the folder of the
+sound archive. The `.3sflib` contains the parts of the group files that the rips
 play. Mighty Gunvolt Burst keeps its sound data that way. It also plays each piece of its music as
 five sequences, one for each channel of the NES's sound chip. `3sfrip` rips each piece as one
 `.mini3sf`. Like the game, the `.mini3sf` starts the five together. Rips with group files or with
@@ -60,30 +63,31 @@ library does:
   effect on the buses.
 
 Ocarina of Time 3D and Majora's Mask 3D pick bus B's delay from 18 presets for each scene. A rip
-plays every sound with the preset that normal play picks most often. Super Mario 3D Land picks
-bus A's delay for each stage. A rip plays every sound with the delay that most stages take. The
-stage of the title screen is one of them. Island Tour picks its effects for each scene too. A rip
-plays every sound with the delay that 119 of its 120 scenes put on bus A. Many of Star Rush's
-scenes pick bus B's delay from five presets, and some of them pick none. A rip plays every sound
-with the preset that most of them pick. About 470 of its 4,115 sounds play in scenes that pick
-another preset or none. 268 of them play only in such scenes. In one of its modes, WarioWare Gold
-also puts a pitch shifter on bus A. The rips leave it out. `3sfrip` finds a game by its program ID.
-WarioWare Gold has one ID in every region. Any other release of Ocarina of Time 3D, Majora's Mask
-3D, Island Tour or Star Rush with another ID gets no effects until someone reads its code. `3sfrip`
-finds the Plaza's sound archives by their SHA-1, from its update v14.6.0, its add-on content v0.2.0
-and its European system title. It finds Luigi's Mansion's archive, the system titles' archives and
-the archive of Super Mario 3D Land's USA release, Rev 1, the same way. It prints a note for another
-build of one. Rips of another loose `.bcsar` or of any other game get none. Rips with effects
-require a player newer than 3SF 1.3.3. 3SF 1.3.3 refuses them. The Plaza and four of its add-on
-games link an earlier version of `nw::snd`'s reverb, with another damping filter. Rips with that
-reverb or with the firmware's delay or reverb require a player newer than 3SF 1.4. 3SF 1.4 refuses
-them. A rip of DJ K.K.'s music contains the club's reverb as an effect set, beside the effects of the
-rest of the archive. Happy Home Designer's 364 pieces of music rip as they play in a room with
-"silence". Each piece gets two more files, named with `_ringing` and `_echoes`. They play the piece
-with the room's reverb or delay, held as effect sets. Flower Town's 29 `SOUNDLIST_` pieces play
-only in the Plaza's sound test, which plays them dry. Their rips contain the sound test's effects as an
-effect set. Players of 3SF 1.4 and older refuse these rips. `docs/3sf.md` describes the effects
-under "Effects on the aux buses" and "Effect sets".
+plays every sound with the preset that normal play picks most often. Super Mario 3D Land picks bus
+A's delay for each stage. A rip plays every sound with the delay that most stages take. The stage of
+the title screen is one of them. Island Tour picks its effects for each scene too. A rip plays every
+sound with the delay that 119 of its 120 scenes put on bus A. Many of Star Rush's scenes pick bus
+B's delay from five presets, and some of them pick none. A rip plays every sound with the preset
+that most of them pick. About 470 of its 4,115 sounds play in scenes that pick another preset or
+none. 268 of them play only in such scenes. In one of its modes, WarioWare Gold also puts a pitch
+shifter on bus A. The rips leave it out. `3sfrip` finds a game by its program ID. WarioWare Gold has
+one ID in every region. Any other release of Ocarina of Time 3D, Majora's Mask 3D, Island Tour or
+Star Rush with another ID gets no effects until someone reads its code. A loose `.bcsar` of one of
+these games gets the game's effects too, when it is the archive of a release whose code was read.
+`3sfrip` finds it by its SHA-1. `3sfrip` finds the Plaza's sound archives by their SHA-1, from its
+update v14.6.0, its add-on content v0.2.0 and its European system title. It finds Luigi's Mansion's
+archive, the system titles' archives and the archive of Super Mario 3D Land's USA release, Rev 1,
+the same way. It prints a note for another build of one. Rips of another loose `.bcsar` or of any
+other game get none. Rips with effects require a player newer than 3SF 1.3.3. 3SF 1.3.3 refuses
+them. The Plaza and four of its add-on games link an earlier version of `nw::snd`'s reverb, with
+another damping filter. Rips with that reverb or with the firmware's delay or reverb require a
+player newer than 3SF 1.4. 3SF 1.4 refuses them. A rip of DJ K.K.'s music contains the club's reverb
+as an effect set, beside the effects of the rest of the archive. Happy Home Designer's 364 pieces of
+music rip as they play in a room with "silence". Each piece gets two more files, named with
+`_ringing` and `_echoes`. They play the piece with the room's reverb or delay, held as effect sets.
+Flower Town's 29 `SOUNDLIST_` pieces play only in the Plaza's sound test, which plays them dry.
+Their rips contain the sound test's effects as an effect set. Players of 3SF 1.4 and older refuse
+these rips. `docs/3sf.md` describes the effects under "Effects on the aux buses" and "Effect sets".
 
 Some games' code also changes how a sequence plays. It quiets some tracks as a piece starts, or
 moves the piece to other groups of tracks as the game goes on. In StreetPass Mii Plaza, some sounds
@@ -149,19 +153,59 @@ Rips that change a variable after the start, set a track's variable, set the ran
 change the tempo, pitch or low-pass, give a sequence other banks, give it sends on the aux buses or
 set its tracks' volumes require a player newer than 3SF 1.4. 3SF 1.4 refuses them.
 
-## Tools
+## Ripping a game
 
-| Tool | Description |
-|---|---|
-| `3sfrip <input>...` | Rips each input into a `.3sflib` and one `.mini3sf` per sound, in a folder next to the input that's named after it with `_3sf` added (`-o DIR` puts them in `DIR`). A `.3sflib` that differs from one of the same name in the folder gets the next free name, such as `<name>_2.3sflib`. The rips already in the folder then still play. To replace earlier rips, rip into an empty folder. An input is a decrypted `.3ds`/`.cci`, `.cxi` or `.cia` (encrypted images are rejected), an extracted game directory (`exefs/code.bin`, `exefs/exheader.bin`, `romfs/`), or a `.bcsar`. Games with a driver profile rip in game mode, everything else in archive mode (`--mode` chooses). A `.bcsar` requires a DSP firmware file, any game's `dspaudio.cdc` or a console's `dspfirm.cdc`: give it along with the archive, put it in the archive's folder, or name it with `--firmware`. `--list` shows the sound archives, `--bgm` picks the music (the sounds whose labels mark them as BGM, jingles or fanfares, and the sequences with 3 tracks or more and 50 notes or more), `--only REGEX` picks sounds by their labels, and `--game`/`--artist`/`--year`/`--copyright`/`--by` set tags. Where a sound archive's string block is missing or damaged, a sequence is labelled from its sequence file, or `SEQ_<index>` if the file has no label for it. Some sequences play nothing until the game sets one of their variables: in archive mode, `--var N=V` sets variable N (0 to 15 the sound's player variables, 16 to 31 the global ones) to V before each sequence starts, and writes it in the rip's `3sf_var` tag. Sounds that make no sound are listed and skipped: those at a volume of 0 in the archive, and the sequences that the length analysis finds never sound. |
-| `3sfplay <file.mini3sf>...` | Renders each sound to a WAV file next to it, at the native 32728 Hz, with the tagged length, fade and volume. Like an album, it skips the silence before the first sound and adds 0.5 s of silence before the track and 1 s after it. `--keep-opening`, `--start-silence T`, `--loops N`, `--one-pass-over T`, `--loop-fade T`, `--end-silence T`, `--ignore-tags` and `--keep-ending` change that, and `--raw` renders the file as it is. `-o FILE` names the output file for a single input, as WAV or FLAC by its extension. `--length` and `--fade` override the tags, `--default` gives the length of a file without one, and `--info` shows the tags. `--fade-exponent P` sets the fade's curve, from 0.5 to 4: 1 fades linearly, and the default, 2, fades with the square of the time left in the fade, as most soundtrack albums do. |
-| `plugins/foobar2000` | foobar2000 input component: `foo_input_3sf.dll` for Windows, built with clang-cl, and `foo_input_3sf.component` for macOS. Both are built with the foobar2000 SDK. See its [README](plugins/foobar2000/README.md). |
-| `plugins/xmplay` | XMPlay input plugin: `xmp-3sf.dll`, a 32-bit DLL for XMPlay on Windows, built with clang-cl and the XMPlay plugin SDK. See its [README](plugins/xmplay/README.md). |
+```
+3sfrip <input>...
+```
+
+`3sfrip` rips each input into a `.3sflib` and one `.mini3sf` per sound, in a folder next to the
+input that's named after it with `_3sf` added (`-o DIR` puts them in `DIR`). A `.3sflib` that
+differs from one of the same name in the folder gets the next free name, such as `<name>_2.3sflib`.
+The rips already in the folder then still play. To replace earlier rips, rip into an empty folder.
+An input is a decrypted `.3ds`/`.cci`, `.cxi` or `.cia` (encrypted images are rejected), an
+extracted game directory (`exefs/code.bin`, `exefs/exheader.bin`, `romfs/`), or a `.bcsar`. Games
+with a driver profile rip in game mode, everything else in archive mode (`--mode` chooses). A
+`.bcsar` requires a DSP firmware file, any game's `dspaudio.cdc` or a console's `dspfirm.cdc`: give
+it along with the archive, put it in the archive's folder, or name it with `--firmware`. `--list`
+shows the sound archives, `--bgm` picks the music (the sounds whose labels mark them as BGM, jingles
+or fanfares, and the sequences with 3 tracks or more and 50 notes or more), `--only REGEX` picks
+sounds by their labels, and `--game`/`--artist`/`--year`/`--copyright`/`--by` set tags. Where a
+sound archive's string block is missing or damaged, a sequence is labelled from its sequence file,
+or `SEQ_<index>` if the file has no label for it. Some sequences play nothing until the game sets
+one of their variables: in archive mode, `--var N=V` sets variable N (0 to 15 the sound's player
+variables, 16 to 31 the global ones) to V before each sequence starts, and writes it in the rip's
+`3sf_var` tag. Sounds that make no sound are listed and skipped: those at a volume of 0 in the
+archive, and the sequences that the length analysis finds never sound. Each `.3sflib` and
+`.mini3sf` gets a `3sfrip` tag with the version of `3sfrip` that made it. `-q` (`--quiet`) leaves
+out the progress lines and keeps the errors, warnings, notes and skipped sounds.
+
+## Playing 3SF files
+
+```
+3sfplay <file.mini3sf>...
+```
+
+`3sfplay` renders each sound to a WAV file next to it, at the native 32728 Hz, with the tagged
+length, fade and volume. Like an album, it skips the silence before the first sound and adds 0.5 s
+of silence before the track and 1 s after it. `--keep-opening`, `--start-silence T`, `--loops N`,
+`--one-pass-over T`, `--loop-fade T`, `--end-silence T`, `--ignore-tags` and `--keep-ending` change
+that, and `--raw` renders the file as it is. `-o FILE` names the output file for a single input, as
+WAV or FLAC by its extension. `--length` and `--fade` override the tags, `--default` gives the
+length of a file without one, and `--info` shows the tags. `--fade-exponent P` sets the fade's
+curve, from 0.5 to 4: 1 fades linearly, and the default, 2, fades with the square of the time left
+in the fade, as most soundtrack albums do.
 
 Both tools accept multiple inputs and continue if one fails. A nonexistent input path stops the
 command before it writes any files. For example,
 `3sfrip game.3ds` writes `game_3sf/`, and `3sfplay game_3sf/*.mini3sf` renders every sound in it.
-`--version` shows a tool's version.
+`--version` shows a tool's version. `--list`, `--info`, `--version` and `--help` print to standard
+output, and the messages of a rip or a render to standard error.
+
+| Tool | Description |
+|---|---|
+| `plugins/foobar2000` | foobar2000 input component: `foo_input_3sf.dll` for Windows, built with clang-cl, and `foo_input_3sf.component` for macOS. Both are built with the foobar2000 SDK. See its [README](plugins/foobar2000/README.md). |
+| `plugins/xmplay` | XMPlay input plugin: `xmp-3sf.dll`, a 32-bit DLL for XMPlay on Windows, built with clang-cl and the XMPlay plugin SDK. See its [README](plugins/xmplay/README.md). |
 
 ### Downloads
 
@@ -191,7 +235,8 @@ players and rippers of the PSF family, and ntdlib, for the hardware and formats 
 consoles. The repository contains them as submodules in `externals/xsflib` and `externals/ntdlib`:
 clone with `git clone --recursive`, or run `git submodule update --init --recursive` in a clone.
 The source code archives on the Releases page don't include the submodules. Clone the repository
-instead. zlib and libFLAC are downloaded and built along with 3SF when they aren't installed.
+instead. zlib and libFLAC are downloaded and built along with 3SF when they aren't installed. On
+macOS, libFLAC is always downloaded and linked into the programs.
 Python 3 is only needed for the scripts in `driver/`.
 
 - **Windows:** Visual Studio 2022 or later with the "Desktop development with C++" workload
@@ -199,7 +244,7 @@ Python 3 is only needed for the scripts in `driver/`.
   Configure with `cmake -S . -B build -A x64 -T ClangCL` in place of the configure command
   below. Run the commands in a Developer PowerShell or Developer Command Prompt.
 - **macOS on Apple Silicon:** the Xcode command line tools (`xcode-select --install`) and CMake
-  (`brew install cmake`). `brew install flac pkg-config` saves building libFLAC.
+  (`brew install cmake`).
 
 Linux, Intel Macs, MSVC and 32-bit Windows aren't supported. The exceptions are the 32-bit
 foobar2000 component and the XMPlay plugin. Build them with clang-cl, configured with
@@ -252,6 +297,30 @@ renders from there. With rendering ahead turned off, every track uses snapshots.
 The save-state test runs random programs on the DSP, saves part-way through, and checks that
 restoring the state reproduces the same results (ntdlib's `tests/ctr_teakra_state_test.cpp`).
 
+## Known limitations
+
+- Seeking ahead of the audio buffer waits for rendering to reach the target. A long seek soon after
+  a track starts can still be slow.
+- Game mode only has a profile for Pokémon X (Japan). Other games rip in archive mode. Archive
+  mode's model comes from Pokémon X. A game with another version of the sound library may play
+  differently from the console.
+- Only sequences are ripped. Use tools such as vgmstream for BCSTM and AAC streams. Wave sounds are
+  skipped. So are sequences whose data is outside the sound archive and its group files, or in a
+  group file that `3sfrip` can't find.
+- Archive mode plays effects only for the games and archives in its table. Another release or build
+  of them gets none until someone reads its code. A loose `.bcsar` of another game and the other
+  games get none either.
+- Some games pick their effects for each scene or stage. A rip plays every sound with the effects
+  that the game picks most often. Ocarina of Time 3D, Majora's Mask 3D, Island Tour, Star Rush and
+  Super Mario 3D Land pick them that way.
+- In one of its modes, WarioWare Gold also puts a pitch shifter on bus A. The rips leave it out.
+- A game's code can change a sequence while it plays, such as its tempo or the volume of its tracks.
+  A rip plays the start that the game gives the sequence, and the listed later states. Other changes
+  aren't ripped.
+- `3sfrip` finds a piece of several sequences only by the labels that Mighty Gunvolt Burst gives its
+  sequences. In another game, each of a piece's sequences rips alone.
+- The output is stereo.
+
 ## Layout
 
 ```
@@ -268,6 +337,12 @@ plugins/foobar2000/  foobar2000 component
 plugins/xmplay/      XMPlay plugin
 tests/               ctest suites
 ```
+
+## Credits
+
+- [oot3d](https://github.com/zeldaret/oot3d), by zeldaret
+
+The credits for the code that 3SF builds on are in the READMEs of its libraries.
 
 ## Licence
 

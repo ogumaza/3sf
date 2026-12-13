@@ -11,9 +11,6 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
-#include <string>
-#include <variant>
-#include <vector>
 
 #include "ntdlib/ctr/nnsnd/dsp_abi.h"
 #include "ntdlib/ctr_fx/effects.h"
@@ -27,33 +24,6 @@ using ntdlib::ctr::nnsnd::FirmwareReverbParams;
 
 namespace
 {
-
-using ntdlib::ctr_fx::Delay;
-using ntdlib::ctr_fx::Library;
-using ntdlib::ctr_fx::Reverb;
-
-// The model of `effect`, set up as its library sets the effect up.
-std::variant<Reverb, Delay> MakeModel(const AuxEffect& effect)
-{
-    switch (effect.kind)
-    {
-    case AuxEffect::Kind::kNwSndReverb:
-        return Reverb(Library::kNwSnd, effect.reverb);
-    case AuxEffect::Kind::kNnSndReverb:
-        return Reverb(Library::kNnSnd, effect.reverb);
-    case AuxEffect::Kind::kNnSndReverb2011:
-        return Reverb(Library::kNnSnd2011, effect.reverb);
-    case AuxEffect::Kind::kNwSndReverb2011:
-        return Reverb(Library::kNwSnd2011, effect.reverb);
-    case AuxEffect::Kind::kDelay:
-        return Delay(effect.delay);
-    case AuxEffect::Kind::kFirmwareDelay:
-    case AuxEffect::Kind::kFirmwareReverb:
-        break;
-    }
-
-    throw std::invalid_argument("an effect of kind " + std::to_string(static_cast<uint32_t>(effect.kind)));
-}
 
 // Whether nn::snd's DSP delay takes `value` as a feedback or a damping (0x22d8fc). It refuses a value below 0, and one
 // whose bits, read as a signed integer, exceed those of 1.
@@ -254,13 +224,12 @@ bool HasEffects(const AuxEffectLists& effects)
     return !effects[0].empty() || !effects[1].empty();
 }
 
-AuxEffects::AuxEffects(std::span<const AuxEffect> effects)
+AuxEffects::AuxEffects(std::span<const AuxEffect> effects) : models_(effects)
 {
     for (const AuxEffect& effect : effects)
     {
         if (!effect.InFirmware())
         {
-            models_.push_back(MakeModel(effect));
             continue;
         }
 
@@ -286,15 +255,12 @@ AuxEffects::AuxEffects(std::span<const AuxEffect> effects)
 
 bool AuxEffects::Any() const
 {
-    return !models_.empty() || firmware_delay_ || firmware_reverb_;
+    return models_.Any() || firmware_delay_ || firmware_reverb_;
 }
 
 void AuxEffects::Process(const ntdlib::ctr_fx::Channels& channels, std::size_t samples)
 {
-    for (Model& model : models_)
-    {
-        std::visit([&channels, samples](auto& effect) { effect.Process(channels, samples); }, model);
-    }
+    models_.Process(channels, samples);
 }
 
 } // namespace threesf::nnsnd

@@ -495,7 +495,8 @@ The standard PSF tags apply: `title`, `artist`, `game`, `year`, `genre`, `commen
 writes it for a sequence that a known game plays at another volume through the sound's handle
 (`SoundHandle::SetVolume`). The value is the factor, as the shortest decimal that reads back as
 the same single-precision float: `volume=0.55`. Players of every version apply it. A set with
-it requires no flag. `3sfby` credits the ripper. The ripper
+it requires no flag. `3sfby` credits the ripper. `3sfrip` names the version of 3sfrip that made the
+rip, as its name and version: `3sfrip=3sfrip 1.7.0`. Players show it like `3sfby`. The ripper
 also writes `3sf_sound` and `3sf_mode`. `3sf_sound` contains the sound's label from the sound archive
 (for example `SEQ_BGM_TITLE`), or the labels of a piece's sounds separated by ", ". When the sound
 archive has no label for a sequence, because its string block is missing or damaged, 3sfrip uses a
@@ -869,7 +870,7 @@ Tags written by `3sfrip`: `title` (the sound's label, or a piece's name), `3sf_s
 label, or the labels of a piece's sequences, separated by ", "), `game` (the value of `--game`, or
 else the name of the image, folder or archive), `length` and `fade` (sequences only), `loop_start`
 and `loop_length` (sequences that loop), `3sf_mode`,
-`3sfby`, `utf8=1`, and optionally `3sf_var`, `3sf_var_change`, `3sf_seed`, `3sf_tempo`,
+`3sfby`, `3sfrip`, `utf8=1`, and optionally `3sf_var`, `3sf_var_change`, `3sf_seed`, `3sf_tempo`,
 `3sf_pitch`, `3sf_lpf`, `3sf_banks`, `3sf_fx_send`, `3sf_track_volume`, `3sf_aux`, `3sf_mute`,
 `3sf_silence`, `volume`, `artist`, `year` and `copyright`. Only the options set `artist`, `year` and
 `copyright`.

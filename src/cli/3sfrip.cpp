@@ -23,6 +23,7 @@
 //   --var N=V        archive mode: set variable N (0 to 15 the player's, 16 to 31 the global ones) to V before each
 //                    sequence starts, and write it in the 3sf_var tag; repeat it for more variables
 //   --jobs N         length analyses run in parallel (default: the number of CPU threads, at most 8 in a 32-bit build)
+//   -q, --quiet      print errors and warnings only
 //   --game NAME      game tag (default: the name of the image, directory or archive)
 //   --artist NAME, --year YEAR, --copyright TEXT, --by NAME (3sfby)
 //   --version        print the version
@@ -35,7 +36,8 @@
 // Sequences whose data isn't all in the archive and its group files are listed and skipped, and so are the sounds that
 // make no sound: those whose volume in the archive is 0, and the sequences that the length analysis finds never sound.
 // The inputs are ripped one after another, and one that fails doesn't stop the rest. Dropping files on the program
-// gives it the files as inputs.
+// gives it the files as inputs. --list prints to stdout, through the copy of stdout that BeforeInputs takes before it
+// silences Teakra there. The progress lines go to xsflib's progress stream, which --quiet silences.
 //
 // Some games' code changes a sequence as it starts. It quiets tracks or sets variables, the tempo, the pitch, the banks
 // or the sends. Archive mode finds those games by the SHA-1 of the sound archive and the sounds by their labels
@@ -58,7 +60,10 @@
 #include "ntdlib/ctr/dsp/quiet_stdout.h"
 #include "ntdlib/ctr/snd/game_effects.h"
 #include "ntdlib/ctr/snd/sar_options.h"
+#include "ntdlib/ctr/snd/starting_tracks.h"
 #include "ntdlib/rip/archive.h"
+#include "ntdlib/rip/archive_mode.h"
+#include "ntdlib/rip/skip.h"
 #include "ntdlib/sar/formats.h"
 #include "xsflib/cli/rip.h"
 #include "xsflib/rip/length_tags.h"
@@ -87,38 +92,30 @@ using ntdlib::ctr::kSarOptions;
 using ntdlib::ctr::snd::ArchiveEffects;
 using ntdlib::ctr::snd::FindArchiveEffects;
 using ntdlib::ctr::snd::FindGameEffects;
+using ntdlib::ctr::snd::FindGameEffectsOfArchive;
 using ntdlib::ctr::snd::FindOtherBuild;
 using ntdlib::ctr::snd::GameEffects;
 using ntdlib::ctr::snd::SequenceEffect;
+using ntdlib::rip::RippedArchive;
+using xsflib::cli::Output;
+using xsflib::cli::Progress;
 using xsflib::rip::InputPath;
 using xsflib::rip::NameOfInput;
-using xsflib::rip::ReportOutput;
 
-void ListArchives(const rip::GameFiles& game)
+// The extension of a mini without its dot, for the last lines of a rip (xsflib::cli::RipSummary).
+constexpr char kMiniWord[] = "mini3sf";
+
+// What a sound archive holds, for --list (ntdlib::rip::DescribeArchive).
+std::string DescribeArchive(std::vector<uint8_t> bytes)
 {
-    const auto archives = game.SoundArchives();
-    std::fprintf(stderr, "%zu sound archive(s):\n", archives.size());
-    for (const auto& path : archives)
-    {
-        std::vector<uint8_t> bytes;
-        if (!game.read_romfs(path, bytes))
-        {
-            std::fprintf(stderr, "  %s (unreadable)\n", path.c_str());
-            continue;
-        }
+    return ntdlib::rip::DescribeArchive(std::move(bytes), kSarOptions);
+}
 
-        try
-        {
-            const ntdlib::rip::SoundCounts counts =
-                ntdlib::rip::CountSounds(ntdlib::sar::SoundArchive::Load(bytes, kSarOptions));
-            std::fprintf(stderr, "  %s: %zu bytes, %zu sequences, %zu wave sounds, %zu streams\n", path.c_str(),
-                         bytes.size(), counts.sequences, counts.wave_sounds, counts.streams);
-        }
-        catch (const std::exception& e)
-        {
-            std::fprintf(stderr, "  %s: %s\n", path.c_str(), e.what());
-        }
-    }
+// The skipped sounds of a rip, for its last line: those whose data is missing, then those that make no sound.
+std::string SkippedText(std::size_t missing_data, std::size_t silent)
+{
+    return xsflib::cli::SkippedText({{missing_data, xsflib::cli::kDataMissing}, {silent, xsflib::cli::kNoSound}},
+                                    "sound");
 }
 
 // The banks that the starts of `jobs` give their sequences (StartOf, by the archive's SHA-1 `archive_sha1`). A library
@@ -178,15 +175,18 @@ const ArchiveEffects* FindKnownArchive(const ntdlib::sar::SoundArchive& archive,
     const ArchiveEffects* known = FindArchiveEffects(sha1);
     if (known)
     {
-        std::fprintf(stderr, "aux effects of %s: %s\n", known->game, rip::DescribeEffects(known->buses).c_str());
+        std::fprintf(Progress(), "aux effects of %s: %s\n", known->game, rip::DescribeEffects(known->buses).c_str());
     }
     else if (const ArchiveEffects* other = FindOtherBuild(archive, sha1))
     {
         std::fprintf(stderr,
-                     "note: %s looks like the sound archive of %s, but not the build that 3sfrip knows (%s). Its rips "
-                     "play without that game's effects. A sequence that 3sfrip has no start for in this build plays "
-                     "every track\n",
+                     "note: %s looks like the sound archive of %s, but not the build that 3sfrip knows (%s); its rips "
+                     "play without that game's effects\n",
                      archive_path.c_str(), other->game, other->build);
+        if (ntdlib::ctr::snd::HasSequenceStarts(ntdlib::ctr::snd::ArchiveSha1Of(*other)))
+        {
+            std::fputs("note: a sequence that 3sfrip has no start for in this build plays every track\n", stderr);
+        }
     }
 
     return known;
@@ -266,7 +266,7 @@ std::vector<uint8_t> BuildJobMini(const Job& job, Tags tags, const ntdlib::sar::
     else
     {
         std::fprintf(stderr,
-                     "warning: %s: the sequences of %s start in different ways. Its mini starts each of them as the "
+                     "warning: %s: the sequences of %s start in different ways; its mini starts each of them as the "
                      "archive does\n",
                      archive_path.c_str(), job.label.c_str());
     }
@@ -287,24 +287,43 @@ struct ArchiveRip
 
 // Rips one sound archive in archive mode, with the group files `groups` that the game keeps beside it, the DSP firmware
 // `firmware`, under the name that the library gives it, and the game's `effects` on the aux buses. The library takes
-// the name `lib_base`. Returns the number of .mini3sf files written, or -1 on an error.
-int RipArchive(ArchiveRip& input_rip, const std::string& lib_base, const rip::FileChunk& archive_file,
-               const std::vector<rip::FileChunk>& groups, const FirmwareFile& firmware,
-               const nnsnd::AuxEffectLists& effects)
+// the name `lib_base`. Returns the number of .mini3sf files written, or -1 on an error, the text of the skipped sounds,
+// and whether to report the archive: not when --only or --bgm picked none of its sounds. The caller prints the last
+// line of the rip.
+//
+// This function, RipLooseArchive and RipGameInArchiveMode are 3sfrip's frame of archive mode. ntdlib's frame for the
+// FSAR rip tools (ntdlib/rip/archive_mode.h) does the same steps in its RipArchive, RipLooseArchive and RipArchives.
+// 3sfrip keeps its frame for jobs of several sounds, the starts of known games and the firmware. A change to a step
+// of one frame goes into the other.
+RippedArchive RipArchive(ArchiveRip& input_rip, const std::string& lib_base, const rip::FileChunk& archive_file,
+                         const std::vector<rip::FileChunk>& groups, const FirmwareFile& firmware,
+                         const nnsnd::AuxEffectLists& effects)
 {
     const Options& o = input_rip.o;
     const std::string& archive_path = archive_file.path;
     const std::optional<ntdlib::sar::SoundArchive> archive = LoadArchive(archive_file, groups);
     if (!archive)
     {
-        return -1;
+        return {-1, ""};
     }
 
     std::vector<Job> jobs = SelectArchiveSounds(*archive, o);
     input_rip.matched += jobs.size();
+    if (jobs.empty())
+    {
+        // An archive without sequences has nothing to rip. One in which --only or --bgm picked nothing isn't reported.
+        return {.picked = !PicksSounds(o)};
+    }
 
-    const std::size_t wave_sounds = ntdlib::rip::CountSounds(*archive).wave_sounds;
-    const std::size_t skipped = DropIncomplete(jobs, *archive);
+    const auto sounds_of = [](const Job& job)
+    {
+        return job.Sounds();
+    };
+    const auto missing = [&archive](uint32_t sound)
+    {
+        return ntdlib::rip::MissingData(*archive, sound, kSarOptions);
+    };
+    const std::size_t skipped = ntdlib::rip::SkipIncomplete(jobs, *archive, sounds_of, missing);
     const std::string sha1 = xsflib::Sha1::Hex(xsflib::Sha1::Of(archive_file.data));
     AddArrangements(jobs, *archive, sha1);
 
@@ -312,10 +331,10 @@ int RipArchive(ArchiveRip& input_rip, const std::string& lib_base, const rip::Fi
     const nnsnd::AuxEffectLists& buses = known ? known->buses : effects;
     const ArchiveData data = {archive_file.data, archive->GroupFiles(), buses, sha1, known};
     const std::size_t silent = AnalyzeAndDropSilent(jobs, *archive, data, firmware.bytes, o.variables, o);
+    const std::string skipped_text = SkippedText(skipped, silent);
     if (jobs.empty())
     {
-        std::fprintf(stderr, "%s: nothing to rip%s\n", archive_path.c_str(), SkippedText(skipped, silent).c_str());
-        return 0;
+        return {0, skipped_text};
     }
 
     const DescriptorChoice descriptor = ChooseDescriptor(jobs, *archive, data);
@@ -334,7 +353,7 @@ int RipArchive(ArchiveRip& input_rip, const std::string& lib_base, const rip::Fi
         xsflib::cli::WriteLibrary(input_rip.out_dir, input_rip.names, lib_base, lib);
     if (!written)
     {
-        return -1;
+        return {-1, skipped_text};
     }
 
     const std::string& lib_name = *written;
@@ -351,13 +370,8 @@ int RipArchive(ArchiveRip& input_rip, const std::string& lib_base, const rip::Fi
     };
     const int count = xsflib::cli::WriteMinis(input_rip.out_dir, input_rip.names, jobs, mini_tags,
                                               xsflib::rip::LengthFrom::kFirstSound, "3sf_sound", build_mini);
-    if (count >= 0)
-    {
-        std::fprintf(stderr, "%s: %d mini3sf files%s; %zu wave sounds not ripped (archive mode only plays sequences)\n",
-                     archive_path.c_str(), count, SkippedText(skipped, silent).c_str(), wave_sounds);
-    }
 
-    return count;
+    return {count, skipped_text};
 }
 
 // The file name that a rip gives the DSP firmware in its library. A firmware file from the game's RomFS keeps its path
@@ -367,44 +381,7 @@ constexpr char kFirmwareName[] = "dspaudio.cdc";
 constexpr char kArchiveModeNotice[] =
     "note: in archive mode, 3SF's model of the SDK sound player plays the sounds instead of the\n"
     "      game's code, and the DSP still runs real firmware. For exact rips of a game with a\n"
-    "      driver profile, give 3sfrip the decrypted game.\n";
-
-constexpr char kUsage[] =
-    "usage: 3sfrip [options] <input> [<input> ...]\n"
-    "\n"
-    "Rips each input into a .3sflib and a .mini3sf per sound, in a folder next to it that's named\n"
-    "after it with \"_3sf\" added. An input is a decrypted 3DS game (.3ds, .cci, .cxi or .cia), an\n"
-    "extracted game folder or a sound archive (.bcsar). A sound archive needs a DSP firmware file\n"
-    "(.cdc): give one along with the archive, or put one in the archive's folder. Files can also be\n"
-    "dropped on the program. An archive's group files (.bcgrp) are found in the game, or in the\n"
-    "archive's folder and the folders below it. Sounds that make no sound, and sequences whose data\n"
-    "isn't all in the archive and its group files, are listed and skipped.\n"
-    "\n"
-    "options:\n"
-    "  -o, --output DIR     put the rips in DIR\n"
-    "  --list               list a game's sound archives and program ID, then stop\n"
-    "  --mode game|archive  game mode runs the game's sound code and needs a driver profile\n"
-    "                       for the game, and it's the default when there's one. Archive mode plays\n"
-    "                       the sound archives with 3SF's model of the SDK sound player.\n"
-    "  --firmware FILE      the DSP firmware for archive mode: any 3DS game's dspaudio.cdc, or the\n"
-    "                       dspfirm.cdc that homebrew dumps from a console\n"
-    "  --archive PATH       archive mode on a game: rip only this sound archive (its RomFS path)\n"
-    "  --only REGEX         rip only the sounds whose label matches\n"
-    "  --bgm                rip only the music: the sounds whose labels mark them as BGM, jingles\n"
-    "                       or fanfares, and the sequences with 3 tracks or more and 50 notes or\n"
-    "                       more. With --only, the music whose label matches.\n"
-    "  --no-length          skip length analysis and omit length and fade tags. The analysis also\n"
-    "                       finds the sequences that make no sound; without it, only the sounds at\n"
-    "                       a volume of 0 are skipped.\n"
-    "  --var N=V            archive mode: set variable N (0-15 the player's, 16-31 the global\n"
-    "                       ones) to V before each sequence starts, for sequences that wait for the\n"
-    "                       game. N and V can be hex (0x...). Repeat it for more variables.\n"
-    "  --jobs N             the number of length analyses that run at once (default: the number\n"
-    "                       of CPU threads, and at most 8 in a 32-bit build)\n"
-    "  --game NAME, --artist NAME, --year YEAR, --copyright TEXT, --by NAME\n"
-    "                       tags (the game defaults to the input's name)\n"
-    "  --version            show the version\n"
-    "  -h, --help           show this help\n";
+    "      driver profile, give 3sfrip the decrypted game\n";
 
 // The game tag: the value of --game, or else the name of the input.
 std::string GameName(const Options& o, const std::string& input)
@@ -412,28 +389,32 @@ std::string GameName(const Options& o, const std::string& input)
     return o.game_name.empty() ? NameOfInput(input) : o.game_name;
 }
 
+// The effects that the game `found` puts on the aux buses, with a line that names them, or none for a null `found`.
+nnsnd::AuxEffectLists EffectsOfGame(const GameEffects* found)
+{
+    if (!found)
+    {
+        return {};
+    }
+
+    std::fprintf(Progress(), "aux effects of %s: %s\n", found->game, rip::DescribeEffects(found->buses).c_str());
+
+    return found->buses;
+}
+
 // Rips a loose sound archive in archive mode. Returns the exit code.
 int RipLooseArchive(const std::string& input, const fs::path& out_dir, const Options& o, rip::FileNames& names)
 {
     const std::string file_name = InputPath(input).filename().string();
-    if (o.mode == "game")
+    if (const int refused = xsflib::cli::RefuseLooseArchiveOptions(input, o))
     {
-        std::fprintf(stderr, "error: %s: game mode needs the game itself, not just its sound archive\n",
-                     file_name.c_str());
-        return 2;
-    }
-
-    if (!o.only_archive.empty())
-    {
-        std::fprintf(stderr, "error: --archive picks one of a game's sound archives, and %s is one already\n",
-                     input.c_str());
-        return 2;
+        return refused;
     }
 
     rip::FileChunk archive_file{file_name, {}};
     if (!ReadWholeFile(input, archive_file.data))
     {
-        std::fprintf(stderr, "error: can't read %s\n", input.c_str());
+        std::fprintf(stderr, "error: %s: can't read it\n", input.c_str());
         return 1;
     }
 
@@ -442,9 +423,9 @@ int RipLooseArchive(const std::string& input, const fs::path& out_dir, const Opt
     // Listing doesn't require the firmware. It names the firmware that a rip would use.
     if (o.list)
     {
-        std::fprintf(stderr, "firmware: %s\n",
-                     firmware ? firmware->path.c_str() : "none found, so ripping needs --firmware");
-        std::fprintf(stderr, "%s: a sound archive (archive mode)\n", input.c_str());
+        std::fprintf(Output(), "%s: a sound archive, %s\n", input.c_str(), DescribeArchive(archive_file.data).c_str());
+        std::fprintf(Output(), "firmware: %s\n",
+                     firmware ? firmware->path.c_str() : "none found, so ripping requires --firmware");
         return 0;
     }
 
@@ -454,30 +435,30 @@ int RipLooseArchive(const std::string& input, const fs::path& out_dir, const Opt
                      "error: %s: a sound archive doesn't hold the DSP firmware that plays it. Give a firmware\n"
                      "       file along with the archive (or with --firmware), or put one in the archive's folder:\n"
                      "       any 3DS game's dspaudio.cdc, or the dspfirm.cdc that homebrew dumps from a console.\n"
-                     "       The rip keeps a copy of it.\n",
+                     "       The rip keeps a copy of it\n",
                      file_name.c_str());
         return 1;
     }
 
-    std::fprintf(stderr, "firmware: %s\n", firmware->path.c_str());
+    std::fprintf(Progress(), "firmware: %s\n", firmware->path.c_str());
 
     // The library names the firmware of a loose archive kFirmwareName, whatever its file is called.
     firmware->path = kFirmwareName;
 
-    // The group files are found by their names in the archive's folder or a folder below it.
-    const fs::path folder = InputPath(input).parent_path();
-    const auto find_group = [&folder](const std::string& name)
-    {
-        return ntdlib::rip::FindGroupFileIn<rip::FileChunk>(folder, name, ntdlib::sar::Flavor::kCtr);
-    };
+    // The group files in the archive's folder and the folders below it, and in the SARC archives in its folder.
     const std::vector<rip::FileChunk> groups =
-        ntdlib::rip::FindGroups<rip::FileChunk>(archive_file.data, find_group, kSarOptions);
+        ntdlib::rip::GroupsInFolder<rip::FileChunk>(archive_file.data, InputPath(input).parent_path(), kSarOptions);
 
     std::fprintf(stderr, "%s", kArchiveModeNotice);
 
+    // A loose archive comes with no program ID. A game of the table by program ID that lists the archive's SHA-1 gives
+    // its effects (FindGameEffectsOfArchive).
+    const nnsnd::AuxEffectLists effects =
+        EffectsOfGame(FindGameEffectsOfArchive(xsflib::Sha1::Hex(xsflib::Sha1::Of(archive_file.data))));
+
     ArchiveRip input_rip{out_dir, names, o, GameName(o, input)};
-    const int count = RipArchive(input_rip, input_rip.game_name, archive_file, groups, *firmware, {});
-    if (count < 0)
+    const RippedArchive ripped = RipArchive(input_rip, input_rip.game_name, archive_file, groups, *firmware, effects);
+    if (ripped.minis < 0)
     {
         return 1;
     }
@@ -487,10 +468,7 @@ int RipLooseArchive(const std::string& input, const fs::path& out_dir, const Opt
         return xsflib::rip::NoSoundMatches(o.only_text, o.bgm);
     }
 
-    if (count > 0)
-    {
-        ReportOutput(out_dir);
-    }
+    xsflib::cli::ReportRip(input, out_dir, static_cast<std::size_t>(ripped.minis), kMiniWord, ripped.skipped);
 
     return 0;
 }
@@ -506,7 +484,7 @@ std::optional<FirmwareFile> ChooseGameFirmware(const rip::GameFiles& game, const
     {
         if (auto found = rip::FindGameFirmware(game, profile))
         {
-            std::fprintf(stderr, "firmware: %s\n", FirmwareSource(*found).c_str());
+            std::fprintf(Progress(), "firmware: %s\n", FirmwareSource(*found).c_str());
             if (!found->romfs_path.empty())
             {
                 firmware.path = found->romfs_path;
@@ -532,7 +510,7 @@ int RipGameInArchiveMode(const std::string& input, const rip::GameFiles& game, c
 {
     if (!profile)
     {
-        std::fprintf(stderr, "no driver profile for this game: ripping in archive mode\n");
+        std::fprintf(Progress(), "no driver profile for this game: ripping in archive mode\n");
     }
 
     std::fprintf(stderr, "%s", kArchiveModeNotice);
@@ -543,70 +521,41 @@ int RipGameInArchiveMode(const std::string& input, const rip::GameFiles& game, c
         return 1;
     }
 
-    const auto archives = game.SoundArchives();
-    if (!o.only_archive.empty() && std::find(archives.begin(), archives.end(), o.only_archive) == archives.end())
-    {
-        std::fprintf(stderr, "error: the game has no sound archive %s (--list shows them)\n", o.only_archive.c_str());
-        return 1;
-    }
-
     // The effects that the game puts on the aux buses go into each rip (FindGameEffects, by the game's program ID).
-    const GameEffects* found_effects = FindGameEffects(game.ProgramId());
-    const nnsnd::AuxEffectLists effects = found_effects ? found_effects->buses : nnsnd::AuxEffectLists{};
-    if (found_effects)
-    {
-        std::fprintf(stderr, "aux effects of %s: %s\n", found_effects->game, rip::DescribeEffects(effects).c_str());
-    }
+    const nnsnd::AuxEffectLists effects = EffectsOfGame(FindGameEffects(game.ProgramId()));
 
+    // Each archive gets its library, named after the game and, in a game of several archives, the archive. An
+    // archive that can't be ripped doesn't stop the others.
     ArchiveRip input_rip{out_dir, names, o, GameName(o, input)};
-    int total = 0;
-    bool failed = false; // an archive that can't be ripped doesn't stop the others
-    for (const auto& path : archives)
+    const std::vector<std::string> archives = game.SoundArchives();
+    const auto rip_one = [&](std::size_t, const std::string& path, std::vector<uint8_t> bytes) -> long long
     {
-        if (!o.only_archive.empty() && path != o.only_archive)
-        {
-            continue;
-        }
-
-        rip::FileChunk archive_file{path, {}};
-        if (!game.read_romfs(path, archive_file.data))
-        {
-            std::fprintf(stderr, "error: can't read %s\n", path.c_str());
-            failed = true;
-            continue;
-        }
-
-        const auto find_group = [&game](const std::string& name)
-        {
-            return ntdlib::rip::FindGroupFile<rip::FileChunk>(game.romfs_files, game.read_romfs, name,
-                                                              ntdlib::sar::Flavor::kCtr);
-        };
         const std::vector<rip::FileChunk> groups =
-            ntdlib::rip::FindGroups<rip::FileChunk>(archive_file.data, find_group, kSarOptions);
+            ntdlib::rip::GroupsOfGame<rip::FileChunk>(bytes, path, game.romfs_files, game.read_romfs, kSarOptions);
         const std::string lib_base =
             archives.size() == 1 ? input_rip.game_name : input_rip.game_name + " " + fs::path(path).stem().string();
-        const int n = RipArchive(input_rip, lib_base, archive_file, groups, *firmware, effects);
-        if (n < 0)
+        const RippedArchive ripped =
+            RipArchive(input_rip, lib_base, {path, std::move(bytes)}, groups, *firmware, effects);
+        if (ripped.minis >= 0 && ripped.picked)
         {
-            failed = true;
-            continue;
+            std::fprintf(
+                Progress(), "%s\n",
+                xsflib::cli::RipSummary(path, static_cast<std::size_t>(ripped.minis), kMiniWord, ripped.skipped)
+                    .c_str());
         }
 
-        total += n;
-    }
-
-    if (input_rip.matched == 0 && PicksSounds(o) && !failed)
+        return ripped.minis;
+    };
+    const xsflib::cli::ArchivesRipped ripped =
+        xsflib::cli::RipEachArchive(archives, o, game.read_romfs, rip_one, input_rip.matched);
+    if (ripped.exit_code)
     {
-        return xsflib::rip::NoSoundMatches(o.only_text, o.bgm);
+        return *ripped.exit_code;
     }
 
-    std::fprintf(stderr, "%s: %d mini3sf files\n", InputPath(input).filename().string().c_str(), total);
-    if (total > 0)
-    {
-        ReportOutput(out_dir);
-    }
+    xsflib::cli::ReportRip(input, out_dir, ripped.minis, kMiniWord, "");
 
-    return failed ? 1 : 0;
+    return ripped.failed ? 1 : 0;
 }
 
 // Game mode with a reverb (rip::GameProfile::reverb): the reverb rings on after each sequence that sends to it. The
@@ -636,7 +585,8 @@ void RingOutReverb(std::vector<Job>& jobs, const ntdlib::sar::SoundArchive& arch
         return;
     }
 
-    std::fprintf(stderr, "reverb: rendering %zu sounds that send to aux bus A, for their lengths\n", rings.size());
+    std::fprintf(Progress(), "reverb: rendering %s with a send to aux bus A, for the lengths\n",
+                 xsflib::Counted(rings.size(), "sound", "sounds").c_str());
     const auto ring_out = [&lib](Ring& ring)
     {
         ring.timing = rip::RingOut(lib, SoundId(*ring.job), *ring.job->timing);
@@ -659,7 +609,7 @@ int RipGameInGameMode(const std::string& input, const rip::GameFiles& game, cons
                       const fs::path& out_dir, const Options& o, rip::FileNames& names)
 {
     const std::string game_name = GameName(o, input);
-    std::fprintf(stderr, "game: %s\n", profile.name);
+    std::fprintf(Progress(), "game: %s\n", profile.name);
     for (const auto& path : game.SoundArchives())
     {
         if (path != profile.archive)
@@ -685,10 +635,9 @@ int RipGameInGameMode(const std::string& input, const rip::GameFiles& game, cons
 
     const std::size_t silent =
         AnalyzeAndDropSilent(jobs, archive, {archive_bytes, archive.GroupFiles()}, firmware, {}, o);
-    const std::string input_name = InputPath(input).filename().string();
     if (jobs.empty())
     {
-        std::fprintf(stderr, "%s: nothing to rip%s\n", input_name.c_str(), SkippedText(0, silent).c_str());
+        xsflib::cli::ReportRip(input, out_dir, 0, kMiniWord, SkippedText(0, silent));
         return 0;
     }
 
@@ -726,8 +675,7 @@ int RipGameInGameMode(const std::string& input, const rip::GameFiles& game, cons
         return 1;
     }
 
-    std::fprintf(stderr, "%s: %d mini3sf files%s\n", input_name.c_str(), count, SkippedText(0, silent).c_str());
-    ReportOutput(out_dir);
+    xsflib::cli::ReportRip(input, out_dir, static_cast<std::size_t>(count), kMiniWord, SkippedText(0, silent));
 
     return 0;
 }
@@ -743,22 +691,26 @@ int RipGame(const std::string& input, const fs::path& out_dir, const Options& o,
         return 1;
     }
 
-    std::fprintf(stderr, "program id %016llx, code.bin %zu bytes, CRC-32 %08x\n",
+    // The lines of --list go to the output stream, and the same line before a rip to the progress stream.
+    std::FILE* const head = o.list ? Output() : Progress();
+    std::fprintf(head, "program id %016llx, code.bin %zu bytes, CRC-32 %08x\n",
                  static_cast<unsigned long long>(game.ProgramId()), game.code.size(), game.CodeCrc32());
     const rip::GameProfile* profile = rip::FindProfile(game);
     if (o.list)
     {
-        ListArchives(game);
+        const auto archives = game.SoundArchives();
+        std::fprintf(Output(), "%s:\n", xsflib::Counted(archives.size(), "sound archive", "sound archives").c_str());
+        ntdlib::rip::ListArchives(archives, game.read_romfs, DescribeArchive);
         const auto firmware = rip::FindGameFirmware(game, profile);
-        std::fprintf(stderr, "firmware: %s\n",
-                     firmware ? FirmwareSource(*firmware).c_str() : "none found, so archive mode needs --firmware");
+        std::fprintf(Output(), "firmware: %s\n",
+                     firmware ? FirmwareSource(*firmware).c_str() : "none found, so archive mode requires --firmware");
         if (profile)
         {
-            std::fprintf(stderr, "profile: %s (game mode rips %s)\n", profile->name, profile->archive);
+            std::fprintf(Output(), "profile: %s (game mode rips %s)\n", profile->name, profile->archive);
         }
         else
         {
-            std::fprintf(stderr, "no driver profile for this game: archive mode only\n");
+            std::fprintf(Output(), "no driver profile for this game: archive mode only\n");
         }
 
         return 0;
@@ -805,19 +757,7 @@ int ParseOption(const std::string& a, const std::function<std::string()>& next, 
         return -1;
     }
 
-    const std::string v = next();
-    const std::optional<xsflib::Assignment> assignment = xsflib::ParseAssignment(v);
-    if (!assignment || assignment->index < 0 || assignment->index > 31 || assignment->value < INT16_MIN ||
-        assignment->value > INT16_MAX)
-    {
-        std::fprintf(stderr, "error: --var takes N=V, with N from 0 to 31 and V from -32768 to 32767, not '%s'\n",
-                     v.c_str());
-        return 2;
-    }
-
-    o.variables[static_cast<int>(assignment->index)] = static_cast<int16_t>(assignment->value);
-
-    return 0;
+    return xsflib::cli::TakeVarOption(next(), o.variables);
 }
 
 // Rips one input. Returns the exit code.
@@ -829,10 +769,8 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
     const Kind kind = ntdlib::sar::SoundArchiveKindOf(head);
     if (kind != Kind::kCsar && kind != Kind::kOther)
     {
-        const std::string what(ntdlib::sar::SoundArchiveKindName(kind));
-        std::fprintf(stderr, "error: %s is %s; 3SF rips 3DS sound archives (CSAR, .bcsar)\n", input.c_str(),
-                     what.c_str());
-        return 1;
+        return xsflib::cli::RefuseOtherConsole(input, ntdlib::sar::SoundArchiveKindName(kind),
+                                               "3SF rips 3DS sound archives (CSAR, .bcsar)");
     }
 
     const fs::path out_dir = o.out_dir.empty() ? xsflib::rip::DefaultOutputDir(input, "_3sf") : fs::path(o.out_dir);
@@ -849,7 +787,8 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
 // Returns 0, or the exit code.
 int BeforeInputs(std::vector<std::string>& inputs, Options& o)
 {
-    ntdlib::ctr::SilenceStdout(); // Teakra reports unmodelled MMIO accesses on stdout
+    // Teakra reports unmodelled MMIO accesses on stdout. --list prints to a copy of stdout.
+    xsflib::cli::SetOutput(ntdlib::ctr::SilenceStdout());
 
     if (!o.firmware.path.empty() && !ReadFirmwareFile(o.firmware.path, o.firmware.bytes))
     {
@@ -866,9 +805,33 @@ int main(int argc, char** argv)
     xsflib::cli::RipTool<Options> tool;
     tool.name = "3sfrip";
     tool.version = THREESF_VERSION;
-    tool.usage = kUsage;
-    tool.requires_a_value = "needs a value";
-    tool.mode_error = "--mode is game or archive";
+    tool.suffix = "_3sf";
+    tool.description = {
+        "Rips each input into a .3sflib and a .mini3sf for each sound. An input is a decrypted 3DS game (.3ds, .cci, "
+        ".cxi or .cia), an extracted game folder or a sound archive (.bcsar). A sound archive requires a DSP firmware "
+        "file (.cdc): give one along with the archive, or put one in the archive's folder. An archive's group files "
+        "(.bcgrp) are found in the game, or in the archive's folder and the folders below it. Sounds that make no "
+        "sound, and sequences whose data isn't all in the archive and its group files, are listed and skipped."};
+    tool.list_help = "a game's sound archives and program ID";
+    tool.mode_help =
+        "Game mode runs the game's sound code and requires a driver profile for the game. It's the default "
+        "when there's one. Archive mode plays the sound archives with 3SF's model of the SDK sound player.";
+    tool.archive_help = "its RomFS path";
+    tool.bgm_help =
+        ": the sounds whose labels mark them as BGM, jingles or fanfares, and the sequences with 3 tracks or "
+        "more and 50 notes or more. With --only, the music whose label matches.";
+    tool.no_length_help =
+        ". The analysis also finds the sequences that make no sound. Without it, only the sounds at a "
+        "volume of 0 are skipped.";
+    tool.options = {
+        {"--firmware FILE",
+         "the DSP firmware for archive mode: any 3DS game's dspaudio.cdc, or the dspfirm.cdc that "
+         "homebrew dumps from a console"},
+        {"--var N=V",
+         "Archive mode: set variable N (0-15 the player's, 16-31 the global ones) to V before each "
+         "sequence starts, for sequences that wait for the game. N and V can be hex (0x...). Repeat it "
+         "for more variables."},
+    };
     // Each analysis emulates 64 MiB of FCRAM. A 32-bit build has 2 GiB of address space and runs at most 8.
     tool.max_jobs_32bit = 8;
     tool.parse_option = ParseOption;

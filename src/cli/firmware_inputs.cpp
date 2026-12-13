@@ -108,7 +108,7 @@ bool ReadFirmwareFile(const std::string& path, std::vector<uint8_t>& firmware)
 
     if (!ReadWholeFile(path, firmware))
     {
-        std::fprintf(stderr, "error: can't read %s\n", path.c_str());
+        std::fprintf(stderr, "error: %s: can't read it\n", path.c_str());
         return false;
     }
 
